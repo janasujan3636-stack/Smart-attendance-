@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Teacher Dashboard</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+</head>
+<body>
+  <header>
+    <h1 id="welcome-message">Teacher Dashboard</h1>
+    <div>
+      <span id="collegeInfo"></span> | 
+      <span id="logout">Logout</span>
+    </div>
+  </header>
+
+<!-- Replace the existing "Create Class" card in teacher.html -->
+<div class="card">
+    <h2>Create Class & QR</h2>
+    <div class="flex-inputs">
+        <div><label for="className">Class Name:</label><input id="className" name="className"></div>
+        <div><label for="classTime">Time:</label><input id="classTime" name="classTime" type="time"></div>
+    </div>
+    <!-- In the "Create Class" card -->
+<div class="flex-inputs" style="margin-top: 10px;">
+    <div><label for="year">Year</label><select id="year" name="year"><option value="">Loading...</option></select></div>
+    <div><label for="department">Department</label><select id="department" name="department"><option value="">Loading...</option></select></div>
+    <div><label for="division">Division</label><select id="division" name="division"><option value="">Loading...</option></select></div>
+</div>
+    <div style="margin-top: 10px;">
+        <label for="radius">Location Radius: <span id="radius-value">50</span>m</label>
+        <input type="range" id="radius" name="radius" min="10" max="100" step="10" value="50" oninput="document.getElementById('radius-value').textContent = this.value">
+    </div>
+    <button onclick="createClass()" style="margin-top: 15px;">Create Class</button>
+    <div id="qr" style="margin-top:10px;"></div>
+</div>
+
+  <div class="card">
+    <h2>Manual Attendance</h2>
+    <table>
+      <thead><tr><th>Name</th><th>Mark Present</th></tr></thead>
+      <tbody id="attendanceRows"></tbody>
+    </table>
+      <button onclick="submitAttendance()" style="margin-top:10px;">Update Attendance</button>
+  </div>
+
+  <div class="card">
+    <h2>Status of Students (Latest Session)</h2>
+    <table>
+      <thead><tr><th>Name</th><th>Status</th></tr></thead>
+      <tbody id="statusRows"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>Attendance Report (Past Sessions)</h2>
+    <label for="sessionSelect">Select a Class Session:</label>
+    <select id="sessionSelect" onchange="loadAttendanceReport(this.value)">
+      <option value="">-- Choose a session --</option>
+    </select>
+    <table style="margin-top: 15px;">
+      <thead><tr><th>Student Name</th><th>Status</th></tr></thead>
+      <tbody id="reportRows"></tbody>
+    </table>
+  </div>
+  <!-- Replace the existing Timetable card in teacher.html -->
+<!-- Replace the existing Timetable card in teacher.html -->
+<div class="card">
+    <h2>Timetable</h2>
+    <div class="flex-inputs">
+        <div><label for="timetable_subject">Subject</label><input id="timetable_subject" name="timetable_subject" type="text"></div>
+        <div><label for="timetable_time">Time</label><input id="timetable_time" name="timetable_time" type="time"></div>
+    </div>
+    <!-- In the "Timetable" card -->
+<div class="flex-inputs" style="margin-top: 10px;">
+    <div><label for="timetable_year">Target Year</label><select id="timetable_year" name="timetable_year"><option value="">Loading...</option></select></div>
+    <div><label for="timetable_department">Target Dept</label><select id="timetable_department" name="timetable_department"><option value="">Loading...</option></select></div>
+    <div><label for="timetable_division">Target Div</label><select id="timetable_division" name="timetable_division"><option value="">Loading...</option></select></div>
+</div>
+    <button onclick="addTimetable()" style="margin-top:10px;">Add to Timetable</button>
+    <ul id="timetable" style="padding: 0; margin-top: 10px;"></ul>
+</div>
+
+<div class="card">
+    <h2>Notices</h2>
+    <!-- In the "Notices" card -->
+<div class="flex-inputs" style="margin-bottom: 10px;">
+    <div><label for="notice_year">Target Year</label><select id="notice_year" name="notice_year"><option value="">Loading...</option></select></div>
+    <div><label for="notice_department">Target Department</label><select id="notice_department" name="notice_department"><option value="">Loading...</option></select></div>
+    <div><label for="notice_division">Target Division</label><select id="notice_division" name="notice_division"><option value="">Loading...</option></select></div>
+</div>
+    <label for="notice_message" style="margin-top:10px;">Notice Message</label>
+    <textarea id="notice_message" name="notice_message" rows="2" placeholder="Enter your notice here..."></textarea>
+    <button onclick="sendNotice()" style="margin-top:10px;">Send Notice</button>
+    <ul id="notices" style="padding: 0; margin-top: 10px;"></ul>
+</div>
+
+<script>
+// Add these two lines to the top of your script in teacher.html
+const userName = localStorage.getItem('name');
+if (userName) document.getElementById('welcome-message').textContent = `Hello, ${userName}`;
+const token = localStorage.getItem('token');
+const collegeName = localStorage.getItem('collegeName');
+document.getElementById('logout').onclick = ()=>{ localStorage.clear(); location.href='login.html'; };
+document.getElementById('collegeInfo').textContent = 'College: ' + (collegeName || 'N/A');
+const socket = io();
+let lastSessionId = null;
+
+function ts() { return Date.now(); } // timestamp helper
+
+// Replace the createClass function in teacher.html
+async function createClass(){
+  const createButton = document.querySelector('button[onclick="createClass()"]');
+  createButton.textContent = 'Getting Location...';
+  createButton.disabled = true;
+
+  try {
+    const position = await new Promise((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true });
+    });
+
+    const body = {
+      class_name: document.getElementById('className').value,
+      session_time: document.getElementById('classTime').value,
+      year: document.getElementById('year').value,
+      department: document.getElementById('department').value,
+      division: document.getElementById('division').value,
+      latitude: position.coords.latitude,
+      longitude: position.coords.longitude,
+      radius: document.getElementById('radius').value
+    };
+
+    const res = await fetch('/teacher/create-class',{ method:'POST', headers:{'Content-Type':'application/json','Authorization':'Bearer '+token}, body: JSON.stringify(body) });
+    const data = await res.json();
+    if(data.sessionId){
+        document.getElementById('qr').innerHTML=`<img src="${data.qrCodeDataURL}" width="200">`;
+        lastSessionId = data.sessionId;
+        loadAttendance(); 
+        loadStatus();
+        loadSessionList();
+    }
+  } catch (err) {
+      alert(`Could not get location: ${err.message}. Please enable location services.`);
+  } finally {
+      createButton.textContent = 'Create Class';
+      createButton.disabled = false;
+  }
+}
+
+// Replace this function in teacher.html
+async function loadAttendance(){
+  if(!lastSessionId) return;
+  const res = await fetch('/teacher/attendance/'+lastSessionId,{ headers:{'Authorization':'Bearer '+token}});
+  const data = await res.json();
+  const tb = document.getElementById('attendanceRows');
+  tb.innerHTML='';
+  data.forEach(s=>{ 
+    const tr = document.createElement('tr'); 
+    tr.innerHTML=`<td>${s.name}</td><td><input type="checkbox" data-id="${s.id}" ${s.status==='present'?'checked':''}></td>`; 
+    tb.appendChild(tr); 
+  });
+}
+
+// Add this function to the script in teacher.html
+async function submitAttendance(){
+  if(!lastSessionId) return alert('No active class session selected.');
+  const checks = document.querySelectorAll('#attendanceRows input[type=checkbox]');
+  
+  // This loop sends all updates to the server
+  for(const c of checks){
+    const studentId = c.getAttribute('data-id');
+    const status = c.checked ? 'present' : 'absent';
+    await fetch('/teacher/attendance/mark',{ 
+        method:'POST', 
+        headers:{'Content-Type':'application/json','Authorization':'Bearer '+token}, 
+        body:JSON.stringify({studentId, sessionId:lastSessionId, status}) 
+    });
+  }
+
+  // After all updates are sent, now we refresh the status list
+  alert('Attendance has been submitted!');
+  loadStatus(); 
+}
+
+async function updateSingleStudent(studentId, isChecked) {
+    if (!lastSessionId) {
+        alert("Cannot update attendance, no active session found.");
+        // Re-check the box to its original state if the update fails
+        const checkbox = document.querySelector(`input[data-id='${studentId}']`);
+        if(checkbox) checkbox.checked = !isChecked;
+        return;
+    }
+    const status = isChecked ? 'present' : 'absent';
+    
+    await fetch('/teacher/attendance/mark', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+        body: JSON.stringify({ studentId, sessionId: lastSessionId, status })
+    });
+    // The socket event will automatically trigger a refresh of the status list.
+}
+
+async function submitAttendance(){
+  if(!lastSessionId) return alert('No active class session selected.');
+  const checks = document.querySelectorAll('#attendanceRows input[type=checkbox]');
+  for(const c of checks){
+    const studentId = c.getAttribute('data-id');
+    const status = c.checked?'present':'absent';
+    await fetch('/teacher/attendance/mark',{ 
+      method:'POST', 
+      headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},
+      cache: 'no-store',
+      body:JSON.stringify({studentId, sessionId:lastSessionId, status})
+    });
+  }
+  alert('Attendance updated');
+  loadStatus();
+}
+
+async function loadStatus(){
+  if(!lastSessionId) return;
+  const res = await fetch(`/teacher/attendance/${lastSessionId}?_=${ts()}`,{ headers:{'Authorization':'Bearer '+token}, cache:'no-store' });
+  const data = await res.json();
+  const tb = document.getElementById('statusRows');
+  tb.innerHTML='';
+  data.forEach(s=>{ 
+    const tr = document.createElement('tr');
+    tr.innerHTML=`<td>${s.name}</td><td class="${s.status}">${s.status}</td>`;
+    tb.appendChild(tr); 
+  });
+}
+
+// This is the updated loadSessionList function for teacher.html
+
+async function loadSessionList() {
+  try {
+    // The broken "?_=${ts()}" part has been removed from the URL.
+    // The "cache: 'no-store'" header correctly handles preventing caching.
+    const res = await fetch('/teacher/sessions', { 
+        headers: { 'Authorization': 'Bearer ' + token }, 
+        cache: 'no-store' 
+    });
+    const sessions = await res.json();
+    const select = document.getElementById('sessionSelect');
+    select.innerHTML = '<option value="">-- Choose a session --</option>'; // Clear old options
+    
+    sessions.forEach(session => {
+      const option = document.createElement('option');
+      option.value = session.id;
+      option.textContent = `${session.class_name} at ${session.session_time}`;
+      select.appendChild(option);
+    });
+  } catch (err) {
+      console.error("Error loading session list:", err);
+      // It's good practice to handle potential errors, e.g., show a message to the user.
+  }
+}
+
+async function loadAttendanceReport(sessionId) {
+  const tbody = document.getElementById('reportRows');
+  if (!sessionId) {
+    tbody.innerHTML = '';
+    return;
+  }
+  const res = await fetch(`/teacher/attendance/${sessionId}?_=${ts()}`, { headers: { 'Authorization': 'Bearer ' + token }, cache: 'no-store' });
+  const reportData = await res.json();
+  tbody.innerHTML = '';
+  reportData.forEach(student => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${student.name}</td><td class="${student.status}">${student.status}</td>`;
+    tbody.appendChild(tr);
+  });
+}
+
+// Replace addTimetable and loadTimetable, and add deleteTimetable in teacher.html
+
+async function addTimetable(){
+    const body = {
+        subject: document.getElementById('timetable_subject').value,
+        time: document.getElementById('timetable_time').value,
+        year: document.getElementById('timetable_year').value,
+        department: document.getElementById('timetable_department').value,
+        division: document.getElementById('timetable_division').value
+    };
+    if (!body.subject || !body.time) return alert("Subject and Time are required.");
+    await fetch('/teacher/timetable',{ method:'POST', headers:{'Content-Type':'application/json','Authorization':'Bearer '+token}, body: JSON.stringify(body)});
+}
+
+async function loadTimetable() {
+  const res = await fetch('/timetable', { headers: { 'Authorization': 'Bearer ' + token } });
+  const data = await res.json();
+  const ul = document.getElementById('timetable');
+  ul.innerHTML = '';
+  data.forEach(t => {
+    const li = document.createElement('li');
+    li.style.padding = '8px 5px';
+    li.style.borderBottom = '1px solid #eee';
+    li.style.display = 'flex';
+    li.style.justifyContent = 'space-between';
+    li.style.alignItems = 'center';
+    
+    // This part now includes the Delete button
+    li.innerHTML = `
+        <span>${t.subject} at ${t.time} (For: Y${t.year} ${t.department} ${t.division})</span>
+        <button class="small" onclick="deleteTimetable(${t.id})">Delete</button>
+    `;
+    ul.appendChild(li);
+  });
+}
+
+async function deleteTimetable(id) {
+    if (!confirm("Are you sure you want to delete this timetable entry?")) return;
+    await fetch(`/teacher/timetable/${id}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': 'Bearer ' + token }
+    });
+}
+async function sendNotice(){
+    const body = {
+        message: document.getElementById('notice_message').value,
+        year: document.getElementById('notice_year').value,
+        department: document.getElementById('notice_department').value,
+        division: document.getElementById('notice_division').value
+    };
+    if (!body.message) return alert("Notice message cannot be empty.");
+    await fetch('/teacher/notice',{ 
+      method:'POST', 
+      headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},
+      cache: 'no-store',
+      body: JSON.stringify(body)
+    });
+    document.getElementById('notice_message').value = '';
+    loadNotices();   // immediate refresh
+}
+
+async function loadNotices() {
+  const res = await fetch(`/notices?_=${ts()}`, { headers: { 'Authorization': 'Bearer ' + token }, cache: 'no-store' });
+  const data = await res.json();
+  const ul = document.getElementById('notices');
+  ul.innerHTML = '';
+  const currentUserId = localStorage.getItem('userId');
+
+  data.forEach(n => {
+    const li = document.createElement('li');
+    li.id = `notice-${n.id}`;
+    li.style.padding = '8px 5px';
+    li.style.borderBottom = '1px solid #eee';
+    li.style.display = 'flex';
+    li.style.justifyContent = 'space-between';
+    li.style.alignItems = 'center';
+
+    const textSpan = document.createElement('span');
+    textSpan.className = 'notice-text';
+    textSpan.textContent = `${n.message} (For: Y${n.year} ${n.department} ${n.division})`;
+    li.appendChild(textSpan);
+
+    if (n.teacher_id == currentUserId) {
+        const buttonWrapper = document.createElement('div');
+        const editButton = document.createElement('button');
+        editButton.className = 'small';
+        editButton.textContent = 'Edit';
+        editButton.onclick = () => editNotice(n.id, n.message);
+
+        const deleteButton = document.createElement('button');
+        deleteButton.className = 'small';
+        deleteButton.textContent = 'Delete';
+        deleteButton.onclick = () => deleteNotice(n.id);
+        
+        buttonWrapper.appendChild(editButton);
+        buttonWrapper.appendChild(deleteButton);
+        li.appendChild(buttonWrapper);
+    }
+    ul.appendChild(li);
+  });
+}
+function editNotice(id, currentText) {
+  const li = document.getElementById(`notice-${id}`);
+  const textSpan = li.querySelector('.notice-text');
+  textSpan.innerHTML = '';
+
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.id = `edit-input-${id}`;
+  input.value = currentText;
+  input.style.width = '70%';
+  
+  const saveButton = document.createElement('button');
+  saveButton.className = 'small';
+  saveButton.textContent = 'Save';
+  saveButton.onclick = () => saveNotice(id);
+
+  textSpan.appendChild(input);
+  textSpan.appendChild(saveButton);
+}
+
+async function deleteNotice(id) {
+    if (!confirm("Are you sure you want to delete this notice?")) return;
+    await fetch(`/teacher/notice/${id}?_=${ts()}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': 'Bearer ' + token },
+        cache: 'no-store'
+    });
+    loadNotices();   // immediate refresh
+}
+async function saveNotice(id) {
+  const input = document.getElementById(`edit-input-${id}`);
+  const updatedMessage = input.value.trim();
+  if (!updatedMessage) return;
+
+  await fetch(`/teacher/notice/${id}?_=${ts()}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+      cache: 'no-store',
+      body: JSON.stringify({ message: updatedMessage })
+  });
+  loadNotices();   // immediate refresh
+}
+
+// When socket connects/reconnects, re-sync data
+socket.on('connect', () => {
+  loadNotices();
+  loadSessionList();
+  if (lastSessionId) { loadAttendance(); loadStatus(); }
+});
+
+// keep listening to server events
+socket.on('noticesUpdated', loadNotices);
+socket.on('timetableUpdated', loadTimetable); 
+socket.on('attendanceUpdated', () => {
+    if(lastSessionId) {
+        loadAttendance();
+        loadStatus();
+    }
+});
+
+// Add this new function to the script in teacher.html
+
+async function fetchAndPopulateStructureDropdowns() {
+    const collegeCode = localStorage.getItem('collegeCode');
+    if (!collegeCode) return; // Can't fetch without a college code
+
+    try {
+        const res = await fetch(`/structure/${collegeCode}`);
+        const data = await res.json();
+        
+        const populate = (id, options) => {
+            const select = document.getElementById(id);
+            if (!select) return;
+            select.innerHTML = '<option value="">-- Select --</option>';
+            options.forEach(optionText => {
+                const opt = document.createElement('option');
+                opt.value = optionText;
+                opt.textContent = optionText;
+                select.appendChild(opt);
+            });
+        };
+        
+        // Populate all dropdowns
+        populate('year', data.years || []);
+        populate('department', data.departments || []);
+        populate('division', data.divisions || []);
+        
+        populate('notice_year', data.years || []);
+        populate('notice_department', data.departments || []);
+        populate('notice_division', data.divisions || []);
+
+        populate('timetable_year', data.years || []);
+        populate('timetable_department', data.departments || []);
+        populate('timetable_division', data.divisions || []);
+
+    } catch (err) {
+        console.error("Failed to fetch college structure for teacher dashboard", err);
+    }
+}
+
+// initial load
+loadNotices();
+loadSessionList();
+loadTimetable();
+fetchAndPopulateStructureDropdowns();
+</script>
+</body>
+</html>

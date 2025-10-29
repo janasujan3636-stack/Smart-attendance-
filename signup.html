@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Signup</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="card">
+    <h1>Create Account</h1>
+  <label for="name">Name</label>
+    <input id="name" name="name" type="text" />
+    <label for="email">Email</label>
+    <input id="email" name="email" type="email" />
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" />
+    <label for="role">Role</label>
+    <select id="role" name="role" onchange="toggleFields()">
+      <option value="student">Student</option>
+      <option value="teacher">Teacher</option>
+      <option value="admin">Admin</option>
+    </select>
+    <div id="collegeWrap">
+        <label for="collegeCode">College Code</label>
+        <input id="collegeCode" name="collegeCode" type="text" onblur="fetchCollegeStructure()" />
+    </div>
+
+<!-- In signup.html, find and replace the studentFields div -->
+<div id="studentFields" style="display: none;">
+  <label for="year">Year</label>
+  <select id="year" name="year"><option value="">-- Enter College Code First --</option></select>
+  <label for="department">Department</label>
+  <select id="department" name="department"><option value="">-- Enter College Code First --</option></select>
+  <label for="division">Division</label>
+  <select id="division" name="division"><option value="">-- Enter College Code First --</option></select>
+</div>
+
+    <button onclick="signup()">Sign up</button>
+    <div id="msg" class="msg"></div>
+    <div class="links"><a href="login.html">Back to Login</a></div>
+  </div>
+
+<script>
+function toggleFields(){
+  const role = document.getElementById('role').value;
+  document.getElementById('collegeWrap').style.display = (role === 'admin') ? 'none' : 'block';
+  document.getElementById('studentFields').style.display = (role === 'student') ? 'block' : 'none';
+}
+toggleFields(); // Call on page load
+
+async function signup(){
+  const name = document.getElementById('name').value.trim();
+  const email = document.getElementById('email').value.trim();
+  const password = document.getElementById('password').value;
+  const role = document.getElementById('role').value;
+  const collegeCode = document.getElementById('collegeCode').value.trim();
+  const msg = document.getElementById('msg'); msg.textContent=''; msg.className='msg';
+
+  if(!name || !email || !password){ msg.textContent='All fields required'; msg.classList.add('error'); return; }
+  if(role !== 'admin' && !collegeCode){ msg.textContent='College code required'; msg.classList.add('error'); return; }
+  
+  const body = { name, email, password, role, collegeCode };
+
+  if (role === 'student') {
+    body.year = document.getElementById('year').value;
+    body.department = document.getElementById('department').value;
+    body.division = document.getElementById('division').value;
+  }
+
+  try{
+    const res = await fetch('/signup', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify(body)
+    });
+    const data = await res.json();
+    if(data.error){ msg.textContent='Error: '+data.error; msg.classList.add('error'); }
+    else{ msg.textContent='Signup successful! Please login.'; msg.classList.add('success'); }
+  }catch(e){
+    msg.textContent='Network error'; msg.classList.add('error');
+  }
+}
+
+// Add this new function to the script in signup.html
+
+async function fetchCollegeStructure() {
+    const collegeCode = document.getElementById('collegeCode').value.trim();
+    if (!collegeCode) return;
+
+    try {
+        const res = await fetch(`/structure/${collegeCode}`);
+        const data = await res.json();
+        
+        const populateDropdown = (id, options) => {
+            const select = document.getElementById(id);
+            select.innerHTML = '<option value="">-- Select --</option>';
+            options.forEach(option => {
+                const opt = document.createElement('option');
+                opt.value = option;
+                opt.textContent = option;
+                select.appendChild(opt);
+            });
+        };
+        
+        populateDropdown('year', data.years || []);
+        populateDropdown('department', data.departments || []);
+        populateDropdown('division', data.divisions || []);
+
+    } catch (err) {
+        console.error("Failed to fetch college structure", err);
+    }
+}
+</script>
+</body>
+</html>

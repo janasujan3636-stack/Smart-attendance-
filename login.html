@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Login</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="card">
+    <h1>Login</h1>
+    <label for="login">Email or Username</label>
+    <input id="login" name="login" type="text" />
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" />
+    <label for="collegeCode">College Code</label>
+    <input id="collegeCode" name="collegeCode" type="text" />
+    <button onclick="login()">Login</button>
+    <div id="msg" class="msg"></div>
+    <div class="links">
+      <a href="signup.html">Create an account</a> • <a href="admin.html">Admin</a>
+    </div>
+  </div>
+
+<script>
+// This is the updated login function for login.html
+
+async function login(){
+  const res = await fetch('/login', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ 
+        login: document.getElementById('login').value.trim(), 
+        password: document.getElementById('password').value,
+        collegeCode: document.getElementById('collegeCode').value.trim()
+    })
+  });
+  const data = await res.json();
+  if(data.token){
+    localStorage.setItem('token', data.token);
+    localStorage.setItem('role', data.role);
+    localStorage.setItem('userId', data.userId);
+    localStorage.setItem('collegeName', data.collegeName || '');
+    localStorage.setItem('name', data.name || ''); // <-- This line is added
+    localStorage.setItem('collegeCode', data.collegeCode || '');
+
+    if(data.role === 'student') window.location.href = 'student.html';
+    else if(data.role === 'teacher') window.location.href = 'teacher.html';
+    else window.location.href = 'admin.html';
+  } else {
+    document.getElementById('msg').textContent = data.error || 'Login failed';
+  }
+}
+</script>
+</body>
+</html>

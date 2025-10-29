@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Student Dashboard</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<script src="/html5-qrcode.min.js"></script>
+</head>
+<body>
+<header>
+    <h1 id="welcome-message">Student Dashboard</h1>
+    <div>
+      <span id="collegeInfo"></span> | 
+      <span id="logout">Logout</span>
+    </div>
+  </header>
+
+  <div class="card">
+    <h2>Current Class</h2>
+    <div id="classInfo">Loading...</div>
+    <button id="scanBtn" onclick="startScanner()">Scan QR to Mark Attendance</button>
+    <div id="reader" style="width:300px; display:none"></div>
+  </div>
+
+  <div class="card">
+    <h2>Timetable</h2>
+    <ul id="timetable"></ul>
+  </div>
+
+  <div class="card">
+    <h2>Notices</h2>
+    <ul id="notices"></ul>
+  </div>
+
+  <div class="card">
+    <h2>Ask Chatbot</h2>
+    <div id="chat"></div>
+    <input id="chatInput" placeholder="Type your question..." style="width:80%">
+    <button onclick="sendChat()">Send</button>
+  </div>
+
+  <!-- Add this new card to your student.html file -->
+<div class="card">
+    <h2>Attendance Summary</h2>
+    <div id="attendance-summary">Calculating...</div>
+    <div style="background-color: #e9ecef; border-radius: 5px; margin-top: 10px; height: 20px; width: 100%;">
+        <div id="attendance-progress" style="background-color: #28a745; height: 100%; width: 0%; border-radius: 5px; text-align: center; color: white; font-weight: bold; line-height: 20px;">
+            0%
+        </div>
+    </div>
+</div>
+
+<script>
+// Add these two lines to the top of your script in student.html
+const userName = localStorage.getItem('name');
+if (userName) document.getElementById('welcome-message').textContent = `Hello, ${userName}`;
+const token = localStorage.getItem('token');
+const role = localStorage.getItem('role');
+const collegeCode = localStorage.getItem('collegeCode');
+const userId = localStorage.getItem('userId');
+if(!token || role!=='student'){ alert('Student login required'); window.location.href='login.html'; }
+
+document.getElementById('logout').onclick = ()=>{ localStorage.clear(); location.href='login.html'; };
+
+const collegeName = localStorage.getItem('collegeName');
+document.getElementById('collegeInfo').textContent = 'College: ' + (collegeName || 'N/A');
+
+const socket = io();
+function ts(){ return Date.now(); }
+
+// Replace this function in your student.html file
+async function loadClass(){
+  try {
+    const res = await fetch('/student/current-class', { headers:{ 'Authorization':'Bearer '+token }});
+    const data = await res.json();
+
+    // This logic now correctly handles all cases
+    if(data && data.id){
+      let statusText = data.student_status === "present" 
+        ? `<span class="present">Present ✅</span>` 
+        : `<span class="absent">Absent ❌</span>`;
+      
+      document.getElementById('scanBtn').style.display = data.student_status === "present" ? 'none' : 'inline-block';
+      document.getElementById('classInfo').innerHTML = `${data.class_name} at ${data.session_time} — ${statusText}`;
+    } else {
+      document.getElementById('classInfo').textContent = "No active class for your division right now.";
+      document.getElementById('scanBtn').style.display = 'none';
+    }
+  } catch (err) {
+    console.error("Error loading class:", err);
+    document.getElementById('classInfo').textContent = "Error loading class data.";
+  }
+}
+// Add this new function to the script in student.html
+
+// Replace the loadTimetable function in student.html
+
+async function loadTimetable(){
+  const res = await fetch('/timetable', { headers:{ 'Authorization':'Bearer '+token }});
+  const data = await res.json();
+  const ul = document.getElementById('timetable');
+  ul.innerHTML = '';
+  if (data.length === 0) {
+    ul.innerHTML = '<li>No timetable has been set for your division.</li>';
+    return;
+  }
+  data.forEach(t => {
+    const li = document.createElement('li');
+    li.textContent = `${t.subject} at ${t.time}`;
+    ul.appendChild(li);
+  });
+}
+
+async function loadNotices(){
+  const res = await fetch(`/notices?_=${ts()}`, { headers:{ 'Authorization':'Bearer '+token }, cache: 'no-store' });
+  const data = await res.json();
+  const ul = document.getElementById('notices');
+  ul.innerHTML = '';
+  if (data.length === 0) {
+    ul.innerHTML = '<li>No notices for your division.</li>';
+    return;
+  }
+  data.forEach(n => {
+    const li = document.createElement('li');
+    li.textContent = n.message;
+    ul.appendChild(li);
+  });
+}
+
+function addChatMessage(text, cls){
+  const chat=document.getElementById('chat');
+  const div=document.createElement('div');
+  div.className=cls;
+  div.textContent=text;
+  chat.appendChild(div);
+  chat.scrollTop=chat.scrollHeight;
+}
+async function sendChat(){
+  const input=document.getElementById('chatInput');
+  const msg=input.value.trim();
+  if(!msg) return;
+  addChatMessage("You: "+msg,"msg-user");
+  input.value='';
+  try{
+    const res=await fetch(`/chatbot?_=${ts()}`,{ method:'POST', headers:{ 'Content-Type':'application/json','Authorization':'Bearer '+token }, cache: 'no-store', body: JSON.stringify({ message: msg }) });
+    const data=await res.json();
+    if(data.reply) addChatMessage("Bot: "+data.reply,"msg-bot");
+    else addChatMessage("Bot: (no reply)","msg-bot");
+  }catch(e){ addChatMessage("Error talking to bot","msg-bot"); }
+}
+
+// Replace the startScanner function in student.html
+// Replace your existing startScanner function in student.html with this one
+
+async function startScanner() {
+    const readerElem = document.getElementById('reader');
+    const scanButton = document.getElementById('scanBtn');
+    
+    // Give immediate feedback to the user
+    readerElem.style.display = "block";
+    readerElem.innerHTML = '<div style="font-style: italic; color: #555;">Starting camera...</div>';
+    scanButton.style.display = 'none';
+
+    const html5QrCode = new Html5Qrcode("reader");
+
+    try {
+        // This new configuration is optimized for fast scanning like Google Pay.
+        // It prioritizes the rear camera and scans at a higher frame rate.
+        await html5QrCode.start(
+            { facingMode: "environment" }, // Use the rear camera
+            {
+                fps: 25, // Scan at 25 frames per second for speed
+                qrbox: { width: 250, height: 250 }, // A clear scanning area
+                aspectRatio: 1.0 // Helps keep the camera view consistent
+            },
+            async (decodedText, decodedResult) => {
+                // --- This part runs when a QR code is successfully scanned ---
+                
+                await html5QrCode.stop(); // Stop the camera immediately to prevent re-scans
+                readerElem.innerHTML = '<div style="font-weight: bold;">Processing...</div>'; // Update feedback
+
+                if(decodedText.startsWith("SESSION:")){
+                    const sessionId = decodedText.split(":")[1];
+                    try {
+                        // Get the student's location for verification
+                        const position = await new Promise((resolve, reject) => {
+                            navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true });
+                        });
+                        const body = {
+                            latitude: position.coords.latitude,
+                            longitude: position.coords.longitude
+                        };
+
+                        const res = await fetch("/attendance/mark/" + sessionId, {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json", "Authorization": "Bearer " + token },
+                            body: JSON.stringify(body)
+                        });
+                        
+                        const data = await res.json();
+                        alert(data.message || data.error);
+
+                    } catch(err) {
+                        alert("Could not mark attendance: " + err.message);
+                    } finally {
+                        // Reset the UI completely
+                        readerElem.style.display = "none";
+                        readerElem.innerHTML = ''; 
+                        loadClass(); // Refresh the class status
+                    }
+                } else {
+                    alert("Scanned an unrecognized QR code.");
+                    readerElem.style.display = "none";
+                    scanButton.style.display = 'inline-block';
+                }
+            },
+            (errorMessage) => {
+                // This callback is called continuously while scanning. We can ignore it.
+            }
+        );
+    } catch (err) {
+        alert("Camera Error: " + err.message + ". Please ensure you have granted camera permissions for this site.");
+        // Reset the UI if the camera fails to start
+        readerElem.style.display = "none";
+        scanButton.style.display = 'inline-block';
+    }
+}
+
+// Add this new function to the script in student.html
+
+async function loadAttendancePercentage() {
+    try {
+        const res = await fetch('/student/attendance-percentage', { headers: { 'Authorization': 'Bearer ' + token } });
+        const data = await res.json();
+
+        const summaryEl = document.getElementById('attendance-summary');
+        const progressEl = document.getElementById('attendance-progress');
+
+        if (data.total_classes > 0) {
+            summaryEl.textContent = `You have attended ${data.present_classes} out of ${data.total_classes} classes.`;
+            progressEl.textContent = `${data.percentage}%`;
+            progressEl.style.width = `${data.percentage}%`;
+            // Change progress bar color based on percentage
+            if (data.percentage < 50) { progressEl.style.backgroundColor = '#dc3545'; } // Red
+            else if (data.percentage < 75) { progressEl.style.backgroundColor = '#ffc107'; } // Yellow
+            else { progressEl.style.backgroundColor = '#28a745'; } // Green
+        } else {
+            summaryEl.textContent = 'No classes have been held for your division yet.';
+            progressEl.textContent = 'N/A';
+            progressEl.style.width = '0%';
+        }
+    } catch (err) {
+        document.getElementById('attendance-summary').textContent = 'Could not load attendance data.';
+    }
+}
+
+socket.on('connect', () => {
+  // re-sync on connect / reconnect
+  loadClass();
+  loadNotices();
+  loadTimetable();
+  loadAttendancePercentage();
+});
+
+socket.on('classSessionUpdated', loadClass);
+socket.on('attendanceUpdated', loadClass);
+socket.on('noticesUpdated', loadNotices);
+socket.on('timetableUpdated', loadTimetable);
+socket.on('attendanceUpdated', () => {
+    loadClass();
+    loadAttendancePercentage(); // <-- Add this line
+});
+
+loadClass(); 
+loadTimetable(); 
+loadNotices();
+loadAttendancePercentage();
+</script>
+</body>
+</html>
